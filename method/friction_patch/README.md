@@ -1,6 +1,8 @@
 # PhysX GPU 兼容构建
 
-适用于 BEHAVIOR 2026 环境，Isaac Sim 5.1.0，omni.physx 107.3.26，Linux x86_64，sm_89，CUDA 12.8，GCC 9.5，Profile。run.sh 校验本机原装 GPU 库和构建产物，仅在子进程挂载命名空间中只读覆盖目标库。它不分配 GPU，继续沿用调用方的设备选择。直接启动 Python 仍使用原装库。
+适用于 BEHAVIOR 2026 环境，Isaac Sim 5.1.0，omni.physx 107.3.26，Linux x86_64，sm_86 或 sm_89，CUDA 12.8，GCC 9.5，Profile。run.sh 校验本机原装 GPU 库和构建产物，仅在子进程挂载命名空间中只读覆盖目标库。它不分配 GPU，继续沿用调用方的设备选择。直接启动 Python 仍使用原装库。
+
+评测入口从本批所选 GPU 读取计算能力，为同一架构编译一次。单独执行 build.sh 时默认查询 GPU 0，也可通过 GPU 指定卡号。混用 8.6 和 8.9 的批次需按架构拆开。
 
 ## 生成并使用本次构建
 

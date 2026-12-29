@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Isaac Sim 5.1 (omni.physx 107.3.26, sm_89)
+# Isaac Sim 5.1 (omni.physx 107.3.26, sm_86 or sm_89)
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 mode=${1:-baseline}
 case $mode in baseline|no_floor) ;; *) echo "usage: $0 [baseline|no_floor] [source.tar.gz]" >&2; exit 2;; esac
 archive=${2:-}
+devices=${VLA_BUILD_GPUS:-${GPU:-0}}
+caps=$(nvidia-smi -i "$devices" --query-gpu=compute_cap --format=csv,noheader,nounits | LC_ALL=C sort -u)
+case "$caps" in
+  8.6|8.9) arch=${caps/./} ;;
+  *) echo "Expected one supported GPU architecture (8.6 or 8.9) for $devices, got: $caps" >&2; exit 2 ;;
+esac
 if [[ -n "$archive" ]]; then archive=$(realpath "$archive"); fi
 root=$(realpath "$here/../..")
 parent=$(realpath -e "${VLA_BUILD_PARENT:-$root/runs}")
@@ -15,6 +21,7 @@ cd "$out"
 out=$(pwd -P)
 echo "$out"
 exec >build.log 2>&1
+echo "Selected GPUs $devices, CUDA target sm_$arch"
 if [[ -n "$archive" ]]; then
   case $(sha256sum "$archive" | cut -d' ' -f1) in
     d0ab8ca8d732a2584d5ec522ac948dac2f13c96227f5e8df2c87038b03bc090a|ad03533523d2f38a79ae440c33f5ab147cf063e895ef796cc33a4d099298c406) ;;
@@ -39,8 +46,10 @@ if [[ $mode == no_floor ]]; then
 fi
 export PATH=$root/runtime/cuda-12.8/bin:$PATH TMPDIR="$out"
 export CC=/usr/bin/gcc-9 CXX=/usr/bin/g++-9
-sed -i -E 's/GENERATE_ARCH_CODE_LIST\(SASS ".*" PTX ".*"\)/GENERATE_ARCH_CODE_LIST(SASS "89" PTX "89")/;s/ -t0 / -t2 /' physx/source/compiler/cmakegpu/CMakeLists.txt
-cmake -S physx/compiler/public -B build -DPHYSX_ROOT_DIR="$out/physx" -DTARGET_BUILD_PLATFORM=linux -DCMAKE_BUILD_TYPE=profile -DPX_GENERATE_GPU_PROJECTS_ONLY=ON -DPX_GENERATE_GPU_PROJECTS=ON -DPX_GENERATE_STATIC_LIBRARIES=ON -DPX_OUTPUT_LIB_DIR="$out/bin" -DPX_OUTPUT_BIN_DIR="$out/bin" -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-9 -DCMAKE_CUDA_COMPILER=$root/runtime/cuda-12.8/bin/nvcc
+gpu_cmake=physx/source/compiler/cmakegpu/CMakeLists.txt
+sed -i -E "s/GENERATE_ARCH_CODE_LIST\\(SASS \".*\" PTX \".*\"\\)/GENERATE_ARCH_CODE_LIST(SASS \"$arch\" PTX \"$arch\")/;s/ -t0 / -t2 /" "$gpu_cmake"
+grep -Fq "GENERATE_ARCH_CODE_LIST(SASS \"$arch\" PTX \"$arch\")" "$gpu_cmake"
+cmake -S physx/compiler/public -B build -DPHYSX_ROOT_DIR="$out/physx" -DTARGET_BUILD_PLATFORM=linux -DCMAKE_BUILD_TYPE=profile -DPX_GENERATE_GPU_PROJECTS_ONLY=ON -DPX_GENERATE_GPU_PROJECTS=ON -DPX_GENERATE_STATIC_LIBRARIES=ON -DPX_OUTPUT_LIB_DIR="$out/bin" -DPX_OUTPUT_BIN_DIR="$out/bin" -DCMAKE_CUDA_ARCHITECTURES="$arch" -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-9 -DCMAKE_CUDA_COMPILER=$root/runtime/cuda-12.8/bin/nvcc
 flags=build/sdk_gpu_source_bin/CMakeFiles/PhysXGpu.dir/flags.make
 mapfile -t opts < <(sed -n 's/^CXX_\(INCLUDES\|DEFINES\) = //p' "$flags" | tr ' ' '\n' | grep '^-')
 "$CXX" -x c++ -std=c++14 -fsyntax-only -Wno-invalid-offsetof "${opts[@]}" - <<'CPP'

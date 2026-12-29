@@ -256,7 +256,7 @@ def positive(v):
     return int(v)
 
 
-def prepare_experiment(args, out, scratch):
+def prepare_experiment(args, out, scratch, gpus):
     """Produce shared, read-only inputs once, before any worker starts."""
     lib = (
         Path(os.environ["CONDA_PREFIX"])
@@ -276,7 +276,7 @@ def prepare_experiment(args, out, scratch):
             proc = sp.run(
                 [FRICTION / "build.sh", args.friction],
                 stdout=log,
-                env=dict(os.environ, VLA_BUILD_PARENT=str(scratch)),
+                env=dict(os.environ, VLA_BUILD_PARENT=str(scratch), VLA_BUILD_GPUS=",".join(map(str, gpus))),
             )
         build = Path(build_log.read_text().strip()).resolve(strict=True)
         require(build.parent == scratch.resolve(), "Unexpected build location")
@@ -666,7 +666,7 @@ def summarize(root, jobs):
 
 def run_experiment(args, out, scratch, jobs, gpus):
     devices = [(g, *gpu_command(g)) for g in gpus]
-    shared = prepare_experiment(args, out, scratch)
+    shared = prepare_experiment(args, out, scratch, gpus)
     n = len(devices)
     cpus = sorted(os.sched_getaffinity(0))
     require(len(cpus) >= n, "Not enough CPU cores for policy workers")
