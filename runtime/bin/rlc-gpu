@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -eo pipefail
+source "$(dirname "$(realpath "$0")")/rlc-activate.sh"
+gpu=${GPU:-5}
+[[ $gpu =~ ^[0-7]$ ]] || { echo "Set GPU=0..7"; exit 2; }
+uuid=$(nvidia-smi -i "$gpu" --query-gpu=uuid --format=csv,noheader)
+info=$(grep -l -F "$uuid" /proc/driver/nvidia/gpus/*/information)
+minor=$(awk '/Device Minor:/ {print $NF}' "$info")
+[[ $minor =~ ^[0-9]+$ ]]
+args=(bwrap --bind / / --dev /dev --dev-bind /dev/shm /dev/shm)
+for node in "/dev/nvidia$minor" /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm /dev/nvidia-uvm-tools; do
+    args+=(--dev-bind "$node" "$node")
+done
+export CUDA_VISIBLE_DEVICES="$uuid" OMNIGIBSON_GPU_ID=0
+[[ "$("${args[@]}" nvidia-smi --query-gpu=uuid --format=csv,noheader)" == "$uuid" ]]
+case "$1" in
+    serve) shift; exec "${args[@]}" python -B -u "$EXPERIMENT_ROOT/runtime/bin/localhost.py" --policy.config configs/train_b1k_2026.yaml --policy.dir "$RLC_MODEL" "$@";;
+    eval) shift; exec "${args[@]}" python -B -u scripts/run_parallel_eval.py --gpu "$uuid" --output-dir "$(mktemp -d "$EXPERIMENT_ROOT/runs/rlc_XXXXXXXX")" "$@";;
+    *) exec "${args[@]}" "$@";;
+esac

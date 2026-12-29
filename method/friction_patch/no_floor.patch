@@ -1,0 +1,23 @@
+--- a/physx/source/gpusolver/src/CUDA/solver.cuh
++++ b/physx/source/gpusolver/src/CUDA/solver.cuh
+@@ -203,11 +203,6 @@
+ 		accumulatedNormalImpulse = accumulatedNormalImpulse + newForce;
+ 	}
+ 
+-	//Force a minimum normal force for friction. This is required for articulations with multi-link collisions
+-	//because often normal force can be solved with just 1 link's collisions. However, this means that other links can slide on
+-	//a surface friction-free because there was no normal force applied.
+-	accumulatedNormalImpulse = PxMax(accumulatedNormalImpulse, contactHeader.minNormalForce[threadIndexInWarp]);
+-
+ 	if (numFrictionConstr && doFriction)
+ 	{
+ 
+@@ -551,8 +546,6 @@
+ 
+ 				accumulatedNormalImpulse = accumulatedNormalImpulse + newForce;
+ 			}
+-
+-			accumulatedNormalImpulse = PxMax(accumulatedNormalImpulse, contactHeader->minNormalForce[threadIndex]);
+ 		}
+ 
+ 		if (numFrictionConstr)
