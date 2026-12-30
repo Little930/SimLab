@@ -8,7 +8,7 @@
 | --- | --- |
 | [scripts](scripts) | 命令行入口 |
 | [tools](tools) | 物理实验、数据分析与评测调度 |
-| [method/friction_patch](method/friction_patch) | 对比 PhysX GPU 原版、自编译基线及取消摩擦冲量下限的版本 |
+| [method/friction_patch](method/friction_patch) | [CPU 摩擦补丁与构建](method/friction_patch/cpu/)，另保留独立 GPU 摩擦实验 |
 | [method/inertia_patch](method/inertia_patch) | 为选定资产生成临时的辅助部件惯量覆盖 |
 | [manifests](manifests) | 上游版本、已安装包清单和 OpenPI 差异 |
 | runtime/bin | 环境与服务辅助脚本 |
@@ -48,13 +48,14 @@ source activate.sh
 下列命令只检查计划和输入。全量清单覆盖 100 项任务、2,000 个公开实例。成功样本子集需要另行准备，其结果不能代表完整测试集。
 
 ```bash
+bash scripts/eval_vla.sh --friction no_floor --inertia auto --subset-110 --gpu 4 --dry-run
 bash scripts/eval_vla.sh --task all --dry-run
 bash scripts/eval_vla.sh --subset dataset/rlc_vla_success_110/instances.csv --dry-run
 bash scripts/inertia.sh --dry-run --ids mug-ppzttc
 bash scripts/friction.sh --dry-run
 ```
 
-下列命令会启动仿真。默认使用 CPU Dynamics 和 GPU 模型推理。启用 GPU 摩擦补丁时需要显式指定 `--dynamics gpu`，对照组也应保持相同的物理后端。
+下列命令会启动仿真。默认使用 CPU Dynamics 和 GPU 模型推理。双补丁使用 `--friction no_floor --inertia auto`，限定 CPU 物理，GPU 只负责推理和渲染。
 
 ```bash
 GPU=0 bash scripts/mass_com.sh mug-ppzttc

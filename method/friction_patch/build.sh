@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
-mode=${1:-baseline}
-case $mode in baseline|no_floor) ;; *) echo "usage: $0 [baseline|no_floor] [source.tar.gz]" >&2; exit 2;; esac
+mode=${1:-no_floor}
+case $mode in no_floor) ;; *) echo "usage: $0 [no_floor] [source.tar.gz]" >&2; exit 2;; esac
 archive=${2:-}
 devices=${VLA_BUILD_GPUS:-${GPU:-0}}
 caps=$(nvidia-smi -i "$devices" --query-gpu=compute_cap --format=csv,noheader,nounits | LC_ALL=C sort -u)
@@ -39,11 +39,9 @@ echo "176a471de5b47fc012561acb1a3a8c2ae415215dc72b01277c61ccdf331e0bea  source.s
 h=physx/include/geomutils/PxContactBuffer.h
 grep -q 'MAX_CONTACTS = 256;' "$h"
 sed -i 's/MAX_CONTACTS = 256;/MAX_CONTACTS = 255;/' "$h"
-if [[ $mode == no_floor ]]; then
-  git apply --check "$here/no_floor.patch"
-  git apply "$here/no_floor.patch"
-  if grep -q minNormalForce physx/source/gpusolver/src/CUDA/solver.cuh; then exit 1; fi
-fi
+git apply --check "$here/no_floor.patch"
+git apply "$here/no_floor.patch"
+if grep -q minNormalForce physx/source/gpusolver/src/CUDA/solver.cuh; then exit 1; fi
 export PATH=$root/runtime/cuda-12.8/bin:$PATH TMPDIR="$out"
 export CC=/usr/bin/gcc-9 CXX=/usr/bin/g++-9
 gpu_cmake=physx/source/compiler/cmakegpu/CMakeLists.txt

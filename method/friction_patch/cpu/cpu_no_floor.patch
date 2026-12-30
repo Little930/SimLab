@@ -1,0 +1,18 @@
+--- a/physx/source/lowleveldynamics/src/DyTGSContactPrep.cpp
++++ b/physx/source/lowleveldynamics/src/DyTGSContactPrep.cpp
+@@ -2993,13 +2993,12 @@
+ 
+ 		const Vec3V contactNormal = V3LoadA(hdr->normal);
+ 
+-		const FloatV accumulatedNormalImpulse = FMax(solveExtContactsStep(
++		const FloatV accumulatedNormalImpulse = solveExtContactsStep(
+ 				contacts, numNormalConstr, contactNormal, 
+ 				linVel0, angVel0, linVel1, angVel1, 
+ 				li0, ai0, li1, ai1, 
+ 				linDelta0, linDelta1, angDelta0, angDelta1, 
+-				FLoad(hdr->maxPenBias), appliedForceBuffer, minPen, elapsedTime, contactErrorAccumulator ? &error : NULL),
+-				FLoad(hdr->minNormalForce));
++				FLoad(hdr->maxPenBias), appliedForceBuffer, minPen, elapsedTime, contactErrorAccumulator ? &error : NULL);
+ 
+ 		if (numFrictionConstr)
+ 		{

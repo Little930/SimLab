@@ -1,0 +1,82 @@
+--- a/omni/extensions/runtime/source/omni.physx/plugins/Setup.cpp
++++ b/omni/extensions/runtime/source/omni.physx/plugins/Setup.cpp
+@@ -38,6 +38,7 @@
+ #include <omni/physx/IPhysxSettings.h>
+ #include <private/omni/physx/IPhysxCookingServicePrivate.h>
+ #include <omni/physx/IPhysxFoundation.h>
++#include <common/utilities/PhysXCudaContextUtilities.h>
+ 
+ 
+ using namespace physx;
+@@ -406,7 +407,7 @@
+             {
+                 omni::physx::PhysxFoundationDeviceOrdinal ordinal;
+                 mPhysxFoundation->getSingleCudaContextManagerOrdinal(ordinal);
+-                if (!mPhysxFoundation->createOrRefreshPxCudaContextManager(ordinal, mFoundation, mCudaContextManagers[0], enableSynchronousKernelLaunches))
++                if (!::omni::physx::createOrRefreshPxCudaContextManager(ordinal, mFoundation, mCudaContextManagers[0], enableSynchronousKernelLaunches))
+                 {
+                     SAFE_RELEASE(mCudaContextManagers[0]);
+                     CARB_LOG_ERROR("Unable to create PxCudaContextManager!");
+--- a/omni/extensions/common/include/common/utilities/PhysXCudaContextUtilities.h
++++ b/omni/extensions/common/include/common/utilities/PhysXCudaContextUtilities.h
+@@ -7,7 +7,6 @@
+ #include <carb/Defines.h>
+ #include <carb/logging/Log.h>
+ #include <carb/InterfaceUtils.h>
+-#include <carb/cudainterop/CudaInterop.h>
+ 
+ #include <PxPhysicsAPI.h>
+ #include <cudamanager/PxCudaContext.h>
+@@ -28,18 +27,15 @@
+                                                 ::physx::PxCudaContextManager*& pxCudaContextManager,
+                                                 const bool enableSynchronousKernelLaunches)
+ {
+-    carb::cudainterop::CudaInterop* cudaInterop = carb::getCachedInterface<carb::cudainterop::CudaInterop>();
++    // Single device visible inside this worker. No device switching.
++    int visible = 0;
++    if (cuDeviceGetCount(&visible) != CUDA_SUCCESS || visible != 1)
++    {
++        CARB_LOG_ERROR("SimLab CPU worker requires exactly one visible CUDA device");
++        return false;
++    }
+ 
+     CUcontext desiredCtx = nullptr;
+-    int cachedCudaInteropDeviceOrdinal = -1;
+-
+-    auto deferRestoreDevice = CreateDeferLambda([&] {
+-        // revert device ordinal if needed
+-        if (cudaInterop && cachedCudaInteropDeviceOrdinal != -1)
+-        {
+-            cudaInterop->setDevice(cachedCudaInteropDeviceOrdinal);
+-        }
+-    });
+     switch (preferences.mode)
+     {
+     case PhysxFoundationDeviceOrdinal::eMODE_ACTIVE_CONTEXT: {
+@@ -58,26 +54,6 @@
+         }
+ 
+         CARB_LOG_INFO("Using CUDA device ordinal %d.", preferences.deviceOrdinal);
+-        // setup device ordinal and cache the old one
+-        if (cudaInterop)
+-        {
+-            if (cudaInterop->getDevice(&cachedCudaInteropDeviceOrdinal) != 0)
+-            {
+-                cachedCudaInteropDeviceOrdinal = -1;
+-            }
+-
+-            cudaInterop->setDevice(preferences.deviceOrdinal);
+-
+-            if (preferences.deviceOrdinal != cachedCudaInteropDeviceOrdinal)
+-            {
+-                CARB_LOG_INFO("Device ordinal to revert to is %d.", cachedCudaInteropDeviceOrdinal);
+-            }
+-            else
+-            {
+-                cachedCudaInteropDeviceOrdinal = -1;
+-            }
+-        }
+-
+         int deviceCount = 0;
+         if (cuDeviceGetCount(&deviceCount) == CUDA_SUCCESS && deviceCount > 0)
+         {

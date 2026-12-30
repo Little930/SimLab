@@ -1,0 +1,11 @@
+{
+  "kit": "107.3.3+isaac.229672.69cbf6ad.gl",
+  "mode": "no_floor",
+  "installed_sha256": "03fbf17e6f0dc3f9006c8c00aa0ca572a72fd69498874df6dd900dac726c9909",
+  "source_sha256": "d0ab8ca8d732a2584d5ec522ac948dac2f13c96227f5e8df2c87038b03bc090a",
+  "patch_sha256": "245dbeab134882ff3d966ec7b2d4090660670b0cc4c2ce4e33f8191b4c089145",
+  "sha256": "b50db427d15e0edfb938bc723910e6ca16f20ebac83d1c9b5c70e1a9a3eaa409",
+  "sdk_sha256": "e59c5120caa9976a8dd7889e363ff801736bd3f292b26d0911d79e58dd4a81c4",
+  "compat_sha256": "ce3cd3b1ea2c5fe74fc7f44b883487165d7325503af0a2ddbe9f70361449bd57",
+  "compat": "PhysXCudaContextUtilities.h single visible device"
+}

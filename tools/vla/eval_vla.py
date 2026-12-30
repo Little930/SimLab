@@ -29,6 +29,7 @@ RLC = ROOT / "rlc-vla"
 RLC_CACHE = ROOT / "runs/_cache/rlc/cache"
 MODEL = ROOT / "models/behavior2026_vla"
 FRICTION = ROOT / "method/friction_patch"
+CPU = FRICTION / "cpu"
 PY = [sys.executable, "-Bu", str(HERE)]
 
 
@@ -211,7 +212,7 @@ def simulation(out, check):
     original = official.BatchedEvaluator, og.Environment
     try:
         official.BatchedEvaluator, og.Environment = ResidentEvaluator, EvaluationEnvironment
-        official.main()
+        run_with_budget(official.main, config["time_multiplier"])
     finally:
         official.BatchedEvaluator, og.Environment = original
 
@@ -256,21 +257,68 @@ def positive(v):
     return int(v)
 
 
+def fabric_overlays(scratch):
+    """Adapt two Isaac Sim 5.1 call sites for Warp 1.12 only inside the simulation."""
+    ext = Path(os.environ["CONDA_PREFIX"]) / "lib/python3.11/site-packages/isaacsim/exts"
+    expected = {
+        "isaacsim.core.utils/isaacsim/core/utils/fabric.py":
+            "715b1fe6d6b82a7f49a641ebead1a2693fc5d50ac99ecb7a430271b2fc433043",
+        "isaacsim.core.experimental.prims/isaacsim/core/experimental/prims/impl/_fabric.py":
+            "d50b6a5e7ab073e5a79d0d59b8e0da838e90e2d38b17dae118cd0832984e54ab",
+    }
+    mounts = []
+    for rel, digest in expected.items():
+        src = ext / rel
+        text = src.read_text()
+        patched = text.replace("wp.matrix(position, rotation, scale)",
+                               "wp.transform_compose(position, rotation, scale)")
+        require(hashlib.sha256(patched.encode()).hexdigest() == digest,
+                f"Unexpected Isaac Sim Fabric version: {src}")
+        if text != patched:
+            tmp = scratch / src.name
+            tmp.write_text(patched)
+            mounts.append((tmp, src))
+    return mounts
+
+
 def prepare_experiment(args, out, scratch, gpus):
     """Produce shared, read-only inputs once, before any worker starts."""
-    lib = (
-        Path(os.environ["CONDA_PREFIX"])
-        / "lib/python3.11/site-packages/isaacsim/extscache/omni.physx.foundation-107.3.26+107.3.3.lx64.r.cp311.u353/bin/libPhysXGpu_64.so"
-    )
+    exts = Path(os.environ["CONDA_PREFIX"]) / "lib/python3.11/site-packages/isaacsim/extscache"
+    if args.dynamics == "cpu":
+        lib = exts / "omni.physx-107.3.26+107.3.3.lx64.r.cp311.u353/bin/libomni.physx.plugin.so"
+        installed = "03fbf17e6f0dc3f9006c8c00aa0ca572a72fd69498874df6dd900dac726c9909"
+    else:
+        lib = exts / "omni.physx.foundation-107.3.26+107.3.3.lx64.r.cp311.u353/bin/libPhysXGpu_64.so"
+        installed = "c79411ebb67351828aeb1c48d5ebdcc9fbb5dc9f7dc8c96f8178999a59b9c6a9"
     build = report = None
     target = lib
     with lib.open("rb") as f:
         stock_hash = hashlib.file_digest(f, "sha256").hexdigest()
     require(
-        stock_hash == "c79411ebb67351828aeb1c48d5ebdcc9fbb5dc9f7dc8c96f8178999a59b9c6a9",
+        stock_hash == installed,
         "Unexpected installed PhysX library. Check the Isaac Sim build and any active overlays.",
     )
-    if args.friction != "stock":
+    if args.dynamics == "cpu" and args.friction == "no_floor":
+        build = (CPU / "builds" / args.friction).resolve(strict=True)
+        target = (build / lib.name).resolve(strict=True)
+        require(build.parent == (CPU / "builds").resolve() and target.parent == build,
+                "Unexpected CPU plugin location")
+        info = json.loads((build / "build.json").read_text())
+        require(info["mode"] == args.friction and info["installed_sha256"] == installed
+                and info["kit"] == "107.3.3+isaac.229672.69cbf6ad.gl"
+                and info["source_sha256"] == "d0ab8ca8d732a2584d5ec522ac948dac2f13c96227f5e8df2c87038b03bc090a",
+                "CPU plugin build does not match this experiment")
+        require(info["patch_sha256"] ==
+                "245dbeab134882ff3d966ec7b2d4090660670b0cc4c2ce4e33f8191b4c089145",
+                "Unexpected CPU friction patch")
+        require(info["compat_sha256"] == "ce3cd3b1ea2c5fe74fc7f44b883487165d7325503af0a2ddbe9f70361449bd57",
+                "Wrong Kit compatibility patch")
+        for name, key in [("kit_compat.patch", "compat_sha256"), ("cpu_no_floor.patch", "patch_sha256")]:
+            digest = hashlib.sha256((CPU / name).read_bytes()).hexdigest()
+            require(digest == info[key],
+                    f"CPU source checksum mismatch: {name}")
+        save(out / "cpu_build.json", info)
+    elif args.friction == "no_floor":
         build_log = out / "build.path"
         with build_log.open("w") as log:
             proc = sp.run(
@@ -301,7 +349,10 @@ def prepare_experiment(args, out, scratch, gpus):
         )
     with target.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
+    if build and args.dynamics == "cpu":
+        require(digest == info["sha256"] and digest != installed, "CPU plugin hash mismatch")
     shared = dict(
+        fabric=fabric_overlays(scratch),
         syslib=lib,
         build=build,
         build_library=target,
@@ -414,6 +465,8 @@ def make_plan(args):
 
 def sim_command(gpu_cmd, shared):
     cmd = list(gpu_cmd)
+    for tmp, src in shared["fabric"]:
+        cmd.extend(["--ro-bind", tmp, src])
     report = shared["inertia_report"]
     if report:
         data = Path(os.environ["OMNIGIBSON_DATA_PATH"]).resolve() / "behavior-1k-assets"
@@ -422,7 +475,9 @@ def sim_command(gpu_cmd, shared):
                 category, model = key.rsplit("-", 1)
                 rel = Path("objects") / category / model / "usd" / (model + ".encrypted.usd")
                 cmd.extend(["--ro-bind", report.parent / rel, data / rel])
-    if shared["build"]:
+    if shared["build"] and shared["dynamics"] == "cpu":
+        cmd.extend(["--ro-bind", shared["build_library"], shared["syslib"]])
+    elif shared["build"]:
         cmd.extend([FRICTION / "run.sh", shared["build"]])
     return cmd + PY + ["_sim"]
 
@@ -509,7 +564,7 @@ def evaluate(job, args, out, shared, gpu, uuid, cmd, port, stop, policy_log):
         arguments=options,
         instance=job["indices"][0],
         max_steps=args.max_steps,
-        time_multiplier=1,
+        time_multiplier=args.time_multiplier,
         check=args.check,
     )
     save(out / "config.json", config)
@@ -517,7 +572,7 @@ def evaluate(job, args, out, shared, gpu, uuid, cmd, port, stop, policy_log):
     if shared["inertia_report"]:
         env["B1K_INERTIA_PATCH"] = str(shared["inertia_report"])
     print("Start", gpu, job["task"], job["instance_ids"])
-    with tempfile.TemporaryDirectory(dir=out, prefix="sim_tmp_") as tmp:
+    with tempfile.TemporaryDirectory(dir=ROOT / "runs", prefix="vla_s_") as tmp:
         env["TMPDIR"] = tmp
         with child(cmd + [out, str(int(args.check))], env, out / "sim.log") as sim:
             # Retire the worker on device OOM before a failed model is reused by the next scene.
@@ -708,18 +763,21 @@ def launch():
         nargs="+",
         help="Public task names, or all",
     )
+    source.add_argument("--subset-110", action="store_true", help="All 110 reference pairs")
+    source.add_argument("--shard-110", type=int, choices=range(1, 5),
+                        help="One fixed partition of the 110 reference pairs")
     parser.add_argument("--instance", "--instances", dest="instances", nargs="+", help="Indices 0..19 or all")
     parser.add_argument("--gpu", "--gpus", dest="gpus", nargs="+", default=[os.environ.get("GPU", "2")])
     parser.add_argument("--dynamics", choices=("cpu", "gpu"), default="cpu")
     parser.add_argument("--num-envs", type=positive, default=1)
     parser.add_argument(
-        "--dry-run", action="store_true", help="Validate and list jobs only, without starting workers"
+        "--dry-run", action=argparse.BooleanOptionalAction, default=False, help="Validate and list jobs only, without starting workers"
     )
     parser.add_argument(
         "--friction",
-        choices=("stock", "baseline", "no_floor"),
+        choices=("stock", "no_floor"),
         default="stock",
-        help="Installed library (default), compatible build, or compatible build without the impulse floor",
+        help="Use the installed library (stock, default) or the no_floor friction patch",
     )
     parser.add_argument(
         "--inertia",
@@ -733,20 +791,27 @@ def launch():
     parser.add_argument("--max-steps", type=positive)
     parser.add_argument(
         "--time-multiplier",
-        type=int,
-        choices=[1],
+        type=positive,
         default=1,
-        help="Official budget only: one second per allowed step",
+        help="WebSocket wall-clock multiplier (1 = official, does not change the step cap)",
     )
-    parser.add_argument("--video", "--write-video", action="store_true")
+    parser.add_argument("--video", "--write-video", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument(
         "--check",
         action="store_true",
         help="Verify imports and mounts without starting Kit or loading weights",
     )
     args = parser.parse_args()
-    if args.dynamics == "cpu" and args.friction != "stock":
-        parser.error("The compiled friction variants require --dynamics gpu")
+    if args.friction != "stock" and (args.inertia or args.inertia_file):
+        if args.dynamics != "cpu":
+            parser.error("Dual patches require CPU physics. Use --dynamics cpu; GPU inference is unchanged.")
+    if args.subset_110 or args.shard_110:
+        args.subset = ROOT / "dataset/rlc_vla_success_110/instances.csv"
+        if args.shard_110:
+            args.subset = ROOT / "config/vla_110" / f"part{args.shard_110}.csv"
+        hashes = json.loads((ROOT / "config/vla_110/sha256.json").read_text())
+        require(hashlib.sha256(args.subset.read_bytes()).hexdigest() == hashes[args.subset.name],
+                "The fixed 110 subset or shard changed")
     try:
         jobs, gpus, assets = make_plan(args)
     except ValueError as exc:
@@ -781,6 +846,28 @@ def launch():
             summarize(out, jobs)
     if args.check:
         print("Check passed for GPUs", gpus)
+
+
+def run_with_budget(main, multiplier):
+    """Scale the single-port WebSocket batch deadline only in this simulator process."""
+    if multiplier == 1:
+        return main()
+
+    from omnigibson.eval import evaluator
+
+    original = evaluator.evaluate_instances_batched
+
+    def scaled_batch(*args, time_limit_seconds, **kwargs):
+        require(time_limit_seconds is not None, "Expected a WebSocket wall-clock budget")
+        seconds = time_limit_seconds * multiplier
+        print(f"Custom wall-clock budget: {seconds}s ({multiplier}x, non-official)", flush=True)
+        return original(*args, time_limit_seconds=seconds, **kwargs)
+
+    evaluator.evaluate_instances_batched = scaled_batch
+    try:
+        return main()
+    finally:
+        evaluator.evaluate_instances_batched = original
 
 
 if __name__ == "__main__":

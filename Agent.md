@@ -12,3 +12,8 @@
 - `bash scripts/inertia.sh --status runs/<惯量队列目录>` 查看进度，换成 `--resume` 续跑。`bash scripts/inertia.sh --replay runs/<惯量队列目录>/batches/<批次>` 在新目录内复算，不覆盖旧结果。
 - `bash scripts/inertia.sh --run --physx --gpus 0 --batch 32` 按清单运行惯量测量。装夹输入取自加载后的 PhysX 质量和质心，按根部件局部坐标汇总所有固定连接部件。与外部称重输入分开建队列，状态和续跑自动沿用原来源。惯量参考值只在采样完成后读取。
 - `bash scripts/friction.sh --full --gpus 0 1 2 3` 运行四卡纯刚体动静摩擦评测，默认先验证 10 件，三块标准物体独立记录。`--dry-run` 预筛，`--run mug-ppzttc` 单批，`--status`、`--report`、`--resume` 分别对全量目录查询、汇总和续跑。`--replay` 复算单批原始轨迹。源码与说明位于 `tools/friction/`。多部件合并法向力，静态结果为起滑比，特殊运动单列。
+
+## VLA 双补丁评测
+
+- 统一入口为 `scripts/eval_vla.sh --friction no_floor --inertia auto --subset-110 --gpu 4 --dry-run`。按实际可用卡选择 GPU。正式运行去掉预演参数，也可用 `--shard-110 1` 替换 `--subset-110`。
+- 双补丁固定为 CPU 物理。GPU 继续执行 JAX 与相机渲染。源码见 tools/vla 与 method/friction_patch/cpu，惯量逻辑见 method/inertia_patch。评测不依赖历史实验目录。部署时另带 CPU 插件二进制和构建元数据。

@@ -24,14 +24,25 @@ class VerifiedDynamicsWrapper(DefaultWrapper):
         gpu = config["dynamics"] == "gpu"
         if state["gpu"] != gpu or state["broadphase"].upper() != ("GPU" if gpu else "MBP"):
             raise RuntimeError(f"Wrong physics backend for {config['dynamics']}: {state}")
-        if not gpu:
-            return
-
+        if not gpu and state["solver"].upper() != "TGS":
+            raise RuntimeError("CPU experiment requires TGS")
+        lib = Path(config["syslib"])
         expected = config["inode"]
         mappings = [
             line for line in Path("/proc/self/maps").read_text().splitlines()
-            if line.endswith("/libPhysXGpu_64.so")
+            if line.endswith("/" + lib.name)
         ]
         (out / "physx.map").write_text("\n".join(mappings) + "\n")
         if not mappings or any(int(line.split()[4]) != expected for line in mappings):
-            raise RuntimeError("Unexpected GPU PhysX library")
+            raise RuntimeError(f"Unexpected PhysX library: {lib.name}")
+        if not gpu:
+            import hashlib
+            import os
+            stat = lib.stat()
+            for line in mappings:
+                major, minor = (int(x, 16) for x in line.split()[3].split(":"))
+                if os.makedev(major, minor) != stat.st_dev:
+                    raise RuntimeError("CPU plugin mapped from an unexpected device")
+            with lib.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != config["library_sha256"]:
+                    raise RuntimeError("CPU plugin changed during evaluation")
