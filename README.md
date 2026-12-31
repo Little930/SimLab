@@ -48,6 +48,39 @@ No images or policy weights are used for these measurements.
   real-world measurements. Small errors verify consistency with the solver.
   A successful measurement does not certify physical realism.
 
+## Horizontal pull
+
+    bash scripts/friction.sh --inputs /path/to/mass_run --full --workers 4
+    python tools/pull_report.py run/friction_*/ > run/pulls.csv
+    source activate.sh
+    "$ROBOTWIN_PYTHON" -B tools/pull_controls.py run/slider_controls
+
+The input can contain either ID/item.json or shardN/ID/item.json. Pass --ids
+for a subset. Only use masses up to 20 kg and longest sides up to 2.25 m.
+The 250 Hz CPU scene uses the native table material and a larger flat box.
+Start each model with local +Y up, settle for 2000 steps and independently
+reset and settle each trial for a second. There is no fixture on the body.
+The four signed horizontal pulls follow the measured COM. This is one
+standardized starting orientation per model, independent of task randomization.
+
+SimLab 218bd1f onset and coast tests use time windows rescaled from 120 Hz.
+A ramp brackets motion, followed by nine bisections and three repeats per
+bound. Onset requires 13 consecutive samples above 5 mm/s and 0.5 mm travel,
+with contact slip and rotation checks. The reported F/(mg) is an effective
+onset threshold. After accelerating towards 1 m/s and releasing, fit -dv/dt/g
+over uninterrupted sliding. Retain rolling, mixed rolling/sliding, tipping,
+yaw, unstable or ambiguous phases separately. No rejected phase yields a
+coefficient. A completed job can have zero valid directions.
+
+Each signed direction NPZ stores one array per trial. Columns are COM xyz,
+quaternion xyzw, linear and angular velocities, vertical reaction N, pressure
+center xyz, estimated slip xy and positive impulse count, then applied F/(mg).
+For replay split each array into (a[:, :-1], a[:, -1]) for pull_reduce.py.
+friction.json records both materials after measurement. Compare to their
+arithmetic mean for this backend. This is a contact-pair reference, not a
+real-world coefficient. The slider controls include unequal static and
+dynamic parameters to expose differences between onset and nominal friction.
+
 ## Evaluation
 
     bash scripts/eval_vla.sh /absolute/path/to/checkpoint.pt --mode clean adjust_bottle

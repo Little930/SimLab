@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 import traceback
 from fixture import targets, ROOT, save
+from friction import measure as pull
 from weigh import measure as weigh
 from pendulum import measure as pendulum
 import sapien as s
@@ -47,8 +48,11 @@ def job(args, key, spec):
     out.mkdir()
     stage = "mass"
     try:
-        if args.mode == "inertia":
+        if args.mode in ("inertia", "friction"):
+            stage = args.mode
             src = args.inputs / key
+            if not src.is_dir():
+                (src,) = args.inputs.glob("shard*/" + key)
             item = json.loads((src / "item.json").read_text())
             if item["id"] != key:
                 raise ValueError("different asset")
@@ -56,7 +60,9 @@ def job(args, key, spec):
             item = weigh(key, spec, out)
             save(out / "item.json", item)
         result = {"status": "ok"}
-        if args.mode != "mass_com":
+        if args.mode == "friction":
+            result = pull(spec, item, out)
+        elif args.mode != "mass_com":
             stage = "inertia"
             result = pendulum(spec, item, out, args.seconds, args.cuda)
         record = dict(
@@ -76,7 +82,7 @@ def job(args, key, spec):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["mass_com", "inertia", "both", "eval"])
+    ap.add_argument("mode", choices=["mass_com", "inertia", "both", "friction", "eval"])
     ap.add_argument("--out", type=Path, required=True)
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--ids", nargs="+")
@@ -96,7 +102,7 @@ def main():
     if args.mode == "eval":
         prepare(args.out, args.mode)
         return
-    if args.mode == "inertia":
+    if args.mode in ("inertia", "friction"):
         if not args.inputs:
             ap.error("--inputs required")
         args.inputs = args.inputs.resolve(strict=True)
