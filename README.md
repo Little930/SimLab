@@ -1,65 +1,66 @@
-# SimLab
+# SimLab · TurboVLA / RoboTwin 2.0
 
-用 BEHAVIOR-1K 和 OmniGibson 测量纯刚体的质量、质心、惯量与摩擦，使用 RLC-VLA 的 π0.5 策略评测物理参数变化对任务表现的影响。
+The parent commit 218bd1f contains the BEHAVIOR experiments. This tree runs the
+RoboTwin measurements in place, with no changes to the shared simulator or task data.
+Use git clone --recurse-submodules. The five lab hosts use their own untracked
+activate.sh and sim-python in ~/ex-turbo VLA. For another host, set ROBOTWIN_PATH
+to the RoboTwin directory with the unpacked official assets and ROBOTWIN_PYTHON
+to a Python 3.10 interpreter with SAPIEN 3.0.0b1, NumPy, SciPy and transforms3d.
+CUDA checks also require a compatible PyTorch. Use separate environments for
+the simulator and policy.
 
-## 项目结构
+## Measurement
 
-| 目录 | 用途 |
-| --- | --- |
-| [scripts](scripts) | 命令行入口 |
-| [tools](tools) | 物理实验、数据分析与评测调度 |
-| [method/friction_patch](method/friction_patch) | [CPU 摩擦补丁与构建](method/friction_patch/cpu/)，另保留独立 GPU 摩擦实验 |
-| [method/inertia_patch](method/inertia_patch) | 为选定资产生成临时的辅助部件惯量覆盖 |
-| [manifests](manifests) | 上游版本、已安装包清单和 OpenPI 差异 |
-| runtime/bin | 环境与服务辅助脚本 |
-| dataset、models、runs | 本地实验输入、权重和输出，均不提交到 Git |
+    bash scripts/robotwin.sh both --ids 001_bottle-13-10g 020_hammer-0-1g
+    bash scripts/mass_com.sh --full --workers 4
+    bash scripts/inertia.sh --inputs /path/to/mass_run --full --workers 4
+    CUDA_VISIBLE_DEVICES=0 bash scripts/robotwin.sh both --full --shards 5 --shard 0 --workers 2 --cuda
 
-## 准备源码
+Shard indices start at zero. Use the same IDs when running a second stage.
+RUN_DIR selects a new result directory. Otherwise each call creates a fresh run/
+subdirectory. In each process the SAPIEN CPU solver advances physics, just like
+the native task setup. CUDA batches the mount, tilt and rotation drift checks on
+42 loaded stations. Keep one or two workers per available GPU when memory is limited.
+No images or policy weights are used for these measurements.
 
-```bash
-git clone --recurse-submodules https://github.com/Little930/SimLab.git ~/experiment
-cd ~/experiment
-git -C rlc-vla/openpi apply --check "$PWD/manifests/openpi.diff"
-git -C rlc-vla/openpi apply "$PWD/manifests/openpi.diff"
-```
+* dataset/targets.csv enumerates 242 combinations of 178 movable target models
+  and task-level masses across 34 categories. Mass is only used in scene loading.
+  Static-only actors, procedural shapes, background clutter and articulations
+  do not enter this free-body protocol. The local dataset includes original
+  model_data JSON and multi-convex GLBs for these models. The upstream loader
+  also validates the existence of visual files, linked from ROBOTWIN_PATH.
+* Weighing uses three contact impulse channels at 120 Hz, an empty plate, a
+  known calibration mass and a five-second stable window. Four free poses
+  precede optional three-point mounting on the moving plate. The fitted COM
+  is in the actor frame. Check mass.json for rejected poses and mount usage.
+  mass.npz holds raw support forces in N and their validity flags. Replay with
+  python tools/replay_resident.py followed by the individual mass.json paths.
+* The 43-station rig uses the measured mass and COM. A vertical two-point axle
+  and a symmetric four-point clamp constrain the experiment. All stations use
+  three times the legacy torsional stiffness, re-calibrated with the same
+  empty plate and reference, at 240 Hz for 18 to 180 simulated seconds.
+  Only the jig changes. The original box accuracy, fit quality, 27-direction
+  fit and 5-direction holdout checks are retained. A rejected fit is not a
+  passing sample. Inspect inertia.blind.json before comparing to engine values.
+  Reproduce the fit with solve.blind(json.load(open('setup.json')), np.load('traces.npy'))
+  from the individual result directory with tools on PYTHONPATH.
+* Reference mass, COM and actor-frame inertia are simulator values, not
+  real-world measurements. Small errors verify consistency with the solver.
+  A successful measurement does not certify physical realism.
 
-主评测器使用根目录的 BEHAVIOR-1K。RLC-VLA 仓库中的同名子模块保留作者指定的版本。OpenPI 差异只需在干净的子模块上应用一次。
+## Evaluation
 
-## 准备运行环境
+    bash scripts/eval_vla.sh /absolute/path/to/checkpoint.pt --mode clean adjust_bottle
 
-代码依赖 Linux x86_64、Python 3.11、Isaac Sim 5.1、兼容的 NVIDIA GPU 以及 bubblewrap。环境清单记录部署时的包版本，包含多个 Python 环境的依赖，不能作为单份 requirements 文件直接安装。
+src pins H-EmbodVis/TurboVLA 34b8b94 including its RoboTwin adapter. Follow
+src/experiments/robotwin/README.md for STARVLA_PYTHON, BERT, DINOv3, checkpoint
+and policy dependencies. evaluation/ contains the original RoboTwin-Platform/RoboTwin
+c364c8e task scripts, evaluator, instructions and configs (evaluation/LICENSE).
+The wrapper uses an isolated run workspace and links the installed full assets
+(objects, embodiments and background_texture). The download helper is
+evaluation/assets/_download.py from the same revision. Unpack the three
+archives under ROBOTWIN_PATH/assets. No weights or training corpus are bundled.
 
-请先准备本地依赖和获授权的资产。仓库只包含项目代码、补丁、版本信息及纯刚体几何索引，不含原始资产、访问密钥、已安装的 Python 环境、模型权重或评测轨迹。
-
-- 在 `runtime/` 下准备 `behavior/` 基础环境、`omnigibson/` 仿真环境、`rlc/` 策略依赖及 `cuda-12.8/`。统一评测入口使用仿真环境的解释器。
-- 将模型目录放在 `models/behavior2026_vla/`，保留 `params/` 和 `assets/`。
-- 将实验清单放在 `dataset/`，可使用软链接。质量测量输入使用 `com_full/`，摩擦实验可用 `friction/queue.json` 或 `--queue` 指定清单。
-- 仅编译摩擦补丁时需要把 [NVIDIA PhysX 指定版本](https://github.com/NVIDIA-Omniverse/PhysX/tree/107.3-omni-and-physx-5.6.1/physx) 的原始 physx 子目录放到 `physx/`。构建脚本会校验源码和本机库的兼容性。
-
-```bash
-cd ~/experiment
-# 改为包含场景、机器人资产和 2026-challenge-task-instances 的目录
-export OMNIGIBSON_DATA_PATH=/path/to/datasets
-source activate.sh
-```
-
-## 运行
-
-下列命令只检查计划和输入。全量清单覆盖 100 项任务、2,000 个公开实例。成功样本子集需要另行准备，其结果不能代表完整测试集。
-
-```bash
-bash scripts/eval_vla.sh --friction no_floor --inertia auto --subset-110 --gpu 4 --dry-run
-bash scripts/eval_vla.sh --task all --dry-run
-bash scripts/eval_vla.sh --subset dataset/rlc_vla_success_110/instances.csv --dry-run
-bash scripts/inertia.sh --dry-run --ids mug-ppzttc
-bash scripts/friction.sh --dry-run
-```
-
-下列命令会启动仿真。默认使用 CPU Dynamics 和 GPU 模型推理。双补丁使用 `--friction no_floor --inertia auto`，限定 CPU 物理，GPU 只负责推理和渲染。
-
-```bash
-GPU=0 bash scripts/mass_com.sh mug-ppzttc
-bash scripts/eval_vla.sh --task turning_on_radio --gpu 0 --instance 0
-```
-
-实验输出写入 `runs/`。详细参数见 [VLA 评测](tools/vla/README.md)、[摩擦实验](tools/friction/README.md) 和 [实验约定](Agent.md)。旧版 `scripts/weighing.sh` 依赖另行提供的历史调度脚本，质量与质心实验请使用 `scripts/mass_com.sh`。
+Original object subset from TianxingChen/RoboTwin2.0 objects.zip (upstream
+objects README specifies MIT). Retain evaluation/LICENSE with the assets.
+The scripts in tools reuse SimLab 218bd1f meter, projection, fits and checks.
